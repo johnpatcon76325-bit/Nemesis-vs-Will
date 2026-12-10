@@ -49,9 +49,9 @@ Import the repository, leave the defaults Vite detects, and deploy.
 
 ### GitHub Pages
 
-The workflow in `.github/workflows/pages.yml` builds `dist/` and publishes it when `main` is pushed. In the repository settings, set Pages to deploy from GitHub Actions.
+The site is published from `johnpatcon76325-bit/Nemesis-vs-Will`. Vite's `base` is `/Nemesis-vs-Will/`, which matches that repository name. The workflow in `.github/workflows/pages.yml` runs on every push to `main`: `npm ci`, tests, `npm run build`, then `actions/configure-pages` (with `enablement: true`), `actions/upload-pages-artifact`, and `actions/deploy-pages`.
 
-To publish a build by hand, push `dist/` to a `gh-pages` branch or upload it as a Pages artifact. Because the asset URLs are relative, a project site at `https://<user>.github.io/<repo>/` works without a changed `base`.
+Live site: https://johnpatcon76325-bit.github.io/Nemesis-vs-Will/
 
 ## Credits and licenses
 

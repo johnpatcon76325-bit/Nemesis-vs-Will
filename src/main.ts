@@ -4,6 +4,7 @@ import '@fontsource/source-serif-4/400.css'
 import '@fontsource/source-serif-4/600.css'
 import type { Color, Move, PieceSymbol, Square } from 'chess.js'
 import { playMoveSound } from './audio'
+import { asset } from './config'
 import { Engine, SearchCancelled } from './engine'
 import { castleRookSquares, Session } from './session'
 import { loadMuted, loadSession, saveMuted, saveSession } from './storage'
@@ -330,6 +331,5 @@ void engine
   })
 
 if (import.meta.env.PROD && !navigator.webdriver && !location.search.includes('nosw=1')) {
-  const workerUrl = new URL('sw.js', document.baseURI)
-  navigator.serviceWorker.register(workerUrl.href).catch(() => undefined)
+  navigator.serviceWorker.register(asset('sw.js')).catch(() => undefined)
 }

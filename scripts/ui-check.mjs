@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 
-const BASE = 'http://127.0.0.1:4173/'
+const BASE = 'http://127.0.0.1:4173/Nemesis-vs-Will/'
 const CHROME = process.env.CHROME_PATH || '/usr/bin/google-chrome'
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const OUT = fileURLToPath(new URL('../screenshots/', import.meta.url))
