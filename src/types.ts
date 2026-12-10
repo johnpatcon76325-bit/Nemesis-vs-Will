@@ -10,6 +10,8 @@ export type SpeechKind = 'move' | 'note'
 export type Speech = {
   kind: SpeechKind
   text: string
+  /** Half-move count when the line was spoken, so takeback can drop it. */
+  ply?: number
 }
 
 export type GameStatus = 'playing' | 'nemesis-win' | 'will-win' | 'draw' | 'resign'

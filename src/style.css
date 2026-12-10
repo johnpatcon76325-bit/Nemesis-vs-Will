@@ -313,6 +313,16 @@ h2 { margin: 0; font-size: 1.5rem; font-weight: 700; color: var(--gold); }
 .choice.selected { background: var(--gold); color: #2a140c; border-color: var(--gold); }
 
 .gate-start { min-width: 180px; font-size: 0.95rem; padding: 0 22px; }
+.setup { margin-top: 8px; }
+.elo-box { display: grid; gap: 8px; margin: 8px 0 4px; text-align: left; }
+.elo-label, .check, .record { color: var(--ink-dim); font-size: 0.92rem; }
+.elo-label output, .record { color: var(--gold); font-variant-numeric: tabular-nums; }
+#elo-slider { width: 100%; accent-color: var(--crimson); }
+.check { display: flex; gap: 8px; align-items: center; }
+.is-hidden { display: none; }
+.review { margin: 0 0 12px; color: var(--ink); }
+.review ol { margin: 0; padding-left: 1.1rem; }
+.review li { margin: 4px 0; }
 .engine-note { margin-top: 16px; }
 
 .modal-back {

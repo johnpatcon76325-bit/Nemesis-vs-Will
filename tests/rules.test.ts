@@ -29,6 +29,7 @@ function ctx(over: Partial<SpeechContext> = {}): SpeechContext {
     materialLabel: 'even material',
     evalDrop: 0,
     recent: new Set(),
+    training: false,
     ...over,
   }
 }

@@ -2,12 +2,15 @@ import '@fontsource/cinzel/600.css'
 import '@fontsource/cinzel/700.css'
 import '@fontsource/source-serif-4/400.css'
 import '@fontsource/source-serif-4/600.css'
-import type { Color, Move, PieceSymbol, Square } from 'chess.js'
+import { Chess, type Color, type Move, type PieceSymbol, type Square } from 'chess.js'
 import { playMoveSound } from './audio'
-import { asset } from './config'
+import { asset, ENGINE } from './config'
 import { Engine, SearchCancelled } from './engine'
+import { applyOutcome, undoOutcome, type Outcome } from './record'
+import { findMistakes } from './review'
 import { castleRookSquares, Session } from './session'
-import { loadMuted, loadSession, saveMuted, saveSession } from './storage'
+import { trainingMoveTime, type PlayMode } from './strength'
+import { loadSession, loadSettings, saveSession, saveSettings, type Settings } from './storage'
 import { animateSquares, paintTargets, render, type UiState } from './view'
 import './style.css'
 
@@ -25,7 +28,11 @@ let engineReady = false
 let engineError: string | null = null
 let modal: UiState['modal'] = 'none'
 let pending: { from: Square; to: Square } | null = null
-let muted = loadMuted()
+let settings: Settings = loadSettings()
+let muted = settings.muted
+let setupMode: PlayMode = 'training'
+let reviewing = false
+let mistakes: UiState['mistakes'] = null
 let searchGen = 0
 
 type Drag = {
@@ -51,6 +58,12 @@ function ui(): UiState {
     promoColor: session?.willColor ?? 'w',
     muted,
     newColor,
+    mode: session?.mode ?? setupMode,
+    elo: settings.trainingElo,
+    adaptive: settings.adaptive,
+    record: settings.record,
+    reviewing,
+    mistakes,
   }
 }
 
@@ -107,10 +120,12 @@ async function nemesisIfNeeded(): Promise<void> {
   selected = null
   renderAll()
   try {
-    const result = await engine.go(fen)
+    const moveTime = session.mode === 'training' ? trainingMoveTime() : ENGINE.moveTimeMs
+    const result = await engine.go(fen, moveTime)
     if (gen !== searchGen || !session || session.fen() !== fen) return
     const applied = session.applyUci(result.bestmove, { cp: result.cp, mate: result.mate })
     playMoveSound(applied.move.isCapture(), muted)
+    settle(session)
     saveSession(session)
     thinking = false
     renderAll()
@@ -123,11 +138,25 @@ async function nemesisIfNeeded(): Promise<void> {
   }
 }
 
+function settle(current: Session): void {
+  if (current.status === 'playing' || current.appliedOutcome) return
+  const outcome: Outcome = current.status === 'will-win' ? 'w' : current.status === 'draw' ? 'd' : 'l'
+  settings = { ...applyOutcome(settings, current.mode, outcome, current.adaptive), muted: settings.muted }
+  current.appliedOutcome = outcome
+  saveSettings(settings)
+}
+
 function startGame(color: Color): void {
   searchGen += 1
   engine.cancel()
   thinking = false
-  session = Session.create(color)
+  mistakes = null
+  reviewing = false
+  session = Session.create(color, {
+    mode: setupMode,
+    elo: settings.trainingElo,
+    adaptive: settings.adaptive,
+  })
   screen = 'game'
   modal = 'none'
   selected = null
@@ -135,8 +164,17 @@ function startGame(color: Color): void {
   engineError = null
   saveSession(session)
   renderAll()
-  void engine.newGame().catch(() => undefined)
-  void nemesisIfNeeded()
+  const profile = session.profile()
+  void engine
+    .configure(profile)
+    .then(() => engine.newGame())
+    .then(() => nemesisIfNeeded())
+    .catch((error: unknown) => {
+      if (error instanceof SearchCancelled) return
+      engineError = error instanceof Error ? error.message : 'NEMESIS lost the thread.'
+      thinking = false
+      renderAll()
+    })
 }
 
 function commit(from: string, to: string, promotion?: string): void {
@@ -165,6 +203,7 @@ function commit(from: string, to: string, promotion?: string): void {
   pending = null
   modal = 'none'
   playMoveSound(result.move.isCapture(), muted)
+  settle(session)
   saveSession(session)
   renderAll()
   animateMove(result.move)
@@ -247,8 +286,37 @@ function onClick(event: MouseEvent): void {
   }
   if (action === 'mute') {
     muted = !muted
-    saveMuted(muted)
+    settings.muted = muted
+    saveSettings(settings)
     renderAll()
+    return
+  }
+  if (action === 'mode') {
+    setupMode = button.dataset.mode === 'full' ? 'full' : 'training'
+    renderAll()
+    return
+  }
+  if (action === 'undo' && session) {
+    searchGen += 1
+    engine.cancel()
+    thinking = false
+    const undone = session.takeback()
+    if (undone.ok && undone.reversed) {
+      settings = { ...undoOutcome(settings, session.mode, undone.reversed, session.adaptive), muted: settings.muted }
+      saveSettings(settings)
+    }
+    mistakes = null
+    selected = null
+    saveSession(session)
+    renderAll()
+    return
+  }
+  if (action === 'hint') {
+    void showHint()
+    return
+  }
+  if (action === 'review') {
+    void showReview()
     return
   }
   if (action === 'new') {
@@ -273,6 +341,7 @@ function onClick(event: MouseEvent): void {
     engine.cancel()
     thinking = false
     session.resign()
+    settle(session)
     modal = 'none'
     selected = null
     saveSession(session)
@@ -310,6 +379,78 @@ root.addEventListener('pointercancel', () => {
   hideGhost()
 })
 root.addEventListener('click', onClick)
+root.addEventListener('input', (event) => {
+  const target = event.target
+  if (!(target instanceof HTMLInputElement)) return
+  if (target.id === 'elo-slider') {
+    settings.trainingElo = Number(target.value)
+    const readout = document.getElementById('elo-readout')
+    if (readout) readout.textContent = target.value
+    const record = document.getElementById('record')
+    if (record) record.textContent = `Training ${target.value} · ${settings.record.training.w}W ${settings.record.training.l}L ${settings.record.training.d}D`
+    saveSettings(settings)
+    return
+  }
+  if (target.id === 'adaptive') {
+    settings.adaptive = target.checked
+    saveSettings(settings)
+  }
+})
+
+async function showHint(): Promise<void> {
+  if (!session || session.mode !== 'training' || session.status !== 'playing' || thinking) return
+  if (session.turn() !== session.willColor) return
+  const fen = session.fen()
+  const stamp = searchGen
+  thinking = true
+  renderAll()
+  try {
+    await engine.configure({ mode: 'full', elo: settings.trainingElo })
+    const result = await engine.go(fen, 450)
+    if (!session || session.fen() !== fen || stamp !== searchGen) return
+    const scratch = new Chess(fen)
+    const move = scratch.move({
+      from: result.bestmove.slice(0, 2),
+      to: result.bestmove.slice(2, 4),
+      promotion: result.bestmove[4],
+    })
+    const san = move?.san ?? result.bestmove
+    session.speeches.push({
+      kind: 'note',
+      ply: session.chess.history().length,
+      text: `A hint, since you asked. ${san}. Do not mistake this for respect, Will.`,
+    })
+    saveSession(session)
+  } catch (error) {
+    if (!(error instanceof SearchCancelled)) {
+      engineError = error instanceof Error ? error.message : 'The hint failed.'
+    }
+  } finally {
+    if (session && stamp === searchGen) await engine.configure(session.profile()).catch(() => undefined)
+    thinking = false
+    renderAll()
+  }
+}
+
+async function showReview(): Promise<void> {
+  if (!session || session.status === 'playing' || reviewing) return
+  const stamp = searchGen
+  reviewing = true
+  renderAll()
+  const current = session
+  try {
+    await engine.configure({ mode: 'full', elo: settings.trainingElo })
+    mistakes = await findMistakes(current, (fen) => engine.go(fen, 320))
+    if (session === current && stamp === searchGen) await engine.configure(current.profile())
+  } catch (error) {
+    if (!(error instanceof SearchCancelled)) {
+      engineError = error instanceof Error ? error.message : 'The review failed.'
+    }
+  } finally {
+    reviewing = false
+    renderAll()
+  }
+}
 root.addEventListener('contextmenu', (event) => {
   if (event.target instanceof Element && event.target.closest('#board')) event.preventDefault()
 })
@@ -319,8 +460,9 @@ renderAll()
 
 void engine
   .whenReady()
-  .then(() => {
+  .then(async () => {
     engineReady = true
+    if (session) await engine.configure(session.profile())
     renderAll()
     void nemesisIfNeeded()
   })

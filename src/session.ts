@@ -10,6 +10,8 @@ import {
   type Phase,
   type SpeechContext,
 } from './speech'
+import type { PlayMode, StrengthProfile } from './strength'
+import type { Outcome } from './record'
 import type { DrawReason, EvalInfo, GameStatus, ResultReason, Speech } from './types'
 
 const PIECE_NAME: Record<PieceSymbol, string> = {
@@ -28,7 +30,7 @@ export type TryResult =
   | { ok: false; reason: 'illegal' | 'promotion' | 'busy' | 'over'; speech?: string }
 
 type Saved = {
-  v: 1
+  v: 1 | 2
   sans: string[]
   setupFen: string | null
   willColor: Color
@@ -39,6 +41,16 @@ type Saved = {
   lastEval: EvalInfo | null
   usedLines: string[]
   illegalCount: number
+  mode?: PlayMode
+  elo?: number
+  adaptive?: boolean
+  appliedOutcome?: Outcome | null
+}
+
+export type GameOptions = {
+  mode?: PlayMode
+  elo?: number
+  adaptive?: boolean
 }
 
 function isColor(value: unknown): value is Color {
@@ -151,10 +163,14 @@ export class Session {
   lastEval: EvalInfo | null
   usedLines: string[]
   illegalCount: number
+  mode: PlayMode
+  elo: number
+  adaptive: boolean
+  appliedOutcome: Outcome | null
   /** Root position when the game was not started from the standard array. Omitted for normal games. */
   setupFen: string | null
 
-  private constructor(chess: Chess, willColor: Color, orientation: Color) {
+  private constructor(chess: Chess, willColor: Color, orientation: Color, options: GameOptions = {}) {
     this.chess = chess
     this.willColor = willColor
     this.orientation = orientation
@@ -164,11 +180,19 @@ export class Session {
     this.lastEval = null
     this.usedLines = []
     this.illegalCount = 0
+    this.mode = options.mode ?? 'training'
+    this.elo = options.elo ?? 1900
+    this.adaptive = options.adaptive !== false
+    this.appliedOutcome = null
     this.setupFen = null
   }
 
-  static create(willColor: Color): Session {
-    return new Session(new Chess(), willColor, willColor)
+  static create(willColor: Color, options: GameOptions = {}): Session {
+    return new Session(new Chess(), willColor, willColor, options)
+  }
+
+  profile(): StrengthProfile {
+    return { mode: this.mode, elo: this.elo, adaptive: this.adaptive }
   }
 
   /** Build a position for tests and for a saved game that names a root FEN. */
@@ -182,7 +206,7 @@ export class Session {
   static fromJSON(raw: unknown): Session | null {
     if (!raw || typeof raw !== 'object') return null
     const data = raw as Partial<Saved>
-    if (data.v !== 1 || !Array.isArray(data.sans) || !isColor(data.willColor)) return null
+    if ((data.v !== 1 && data.v !== 2) || !Array.isArray(data.sans) || !isColor(data.willColor)) return null
     if (!isColor(data.orientation)) return null
     try {
       const chess = new Chess()
@@ -191,7 +215,12 @@ export class Session {
         if (typeof san !== 'string') return null
         chess.move(san)
       }
-      const session = new Session(chess, data.willColor, data.orientation)
+      const session = new Session(chess, data.willColor, data.orientation, {
+        mode: data.mode === 'full' || data.mode === 'training' ? data.mode : data.v === 1 ? 'full' : 'training',
+        elo: typeof data.elo === 'number' ? data.elo : 1900,
+        adaptive: data.adaptive !== false,
+      })
+      session.appliedOutcome = data.appliedOutcome === 'w' || data.appliedOutcome === 'l' || data.appliedOutcome === 'd' ? data.appliedOutcome : null
       session.setupFen = typeof data.setupFen === 'string' ? data.setupFen : null
       session.speeches = Array.isArray(data.speeches)
         ? data.speeches.filter(
@@ -199,7 +228,8 @@ export class Session {
               !!item &&
               typeof item === 'object' &&
               (item.kind === 'move' || item.kind === 'note') &&
-              typeof item.text === 'string',
+              typeof item.text === 'string' &&
+              (item.ply === undefined || typeof item.ply === 'number'),
           )
         : []
       session.usedLines = Array.isArray(data.usedLines) ? data.usedLines.filter((line) => typeof line === 'string') : []
@@ -232,7 +262,7 @@ export class Session {
 
   toJSON(): Saved {
     return {
-      v: 1,
+      v: 2,
       sans: this.chess.history(),
       setupFen: this.setupFen,
       willColor: this.willColor,
@@ -243,6 +273,10 @@ export class Session {
       lastEval: this.lastEval,
       usedLines: this.usedLines.slice(-80),
       illegalCount: this.illegalCount,
+      mode: this.mode,
+      elo: this.elo,
+      adaptive: this.adaptive,
+      appliedOutcome: this.appliedOutcome,
     }
   }
 
@@ -312,7 +346,7 @@ export class Session {
     const swing = prevCp != null && nextCp != null ? nextCp - prevCp : 0
     this.lastEval = evalInfo
     const speech = this.narrateNemesis(move, evalInfo, hanging, previous, swing, rng)
-    this.speeches.push({ kind: 'move', text: speech })
+    this.speeches.push({ kind: 'move', text: speech, ply: this.chess.history().length })
     this.finishIfOver(move)
     return { move, speech }
   }
@@ -322,14 +356,36 @@ export class Session {
     this.status = 'resign'
     this.resultReason = 'resign'
     const text = composeResign()
-    this.speeches.push({ kind: 'note', text })
+    this.speeches.push({ kind: 'note', text, ply: this.chess.history().length })
     return text
+  }
+
+  /** Training takeback. Returns the outcome that should be removed from the record, if one was already counted. */
+  takeback(): { ok: true; reversed: Outcome | null } | { ok: false } {
+    if (this.mode !== 'training') return { ok: false }
+    const history = this.chess.history()
+    if (history.length === 0) return { ok: false }
+    const plies = this.chess.turn() === this.willColor ? Math.min(2, history.length) : 1
+    for (let index = 0; index < plies; index += 1) this.chess.undo()
+    const ply = this.chess.history().length
+    this.speeches = this.speeches.filter((speech) => (speech.ply ?? 0) <= ply)
+    this.lastEval = null
+    const reversed = this.appliedOutcome
+    this.appliedOutcome = null
+    this.status = 'playing'
+    this.resultReason = null
+    const over = classify(this.chess, this.willColor)
+    if (over) {
+      this.status = over.status
+      this.resultReason = over.reason
+    }
+    return { ok: true, reversed }
   }
 
   private illegal(): TryResult {
     const text = composeIllegal(this.illegalCount)
     this.illegalCount += 1
-    this.speeches.push({ kind: 'note', text })
+    this.speeches.push({ kind: 'note', text, ply: this.chess.history().length })
     return { ok: false, reason: 'illegal', speech: text }
   }
 
@@ -380,6 +436,7 @@ export class Session {
       materialLabel: delta === 0 ? 'even material' : delta > 0 ? `me ahead by ${delta}` : `you ahead by ${-delta}`,
       evalDrop: swingCp / 100,
       recent,
+      training: this.mode === 'training',
     }
     const text = composeMoveSpeech(ctx, rng)
     for (const line of recent) {
@@ -399,7 +456,7 @@ export class Session {
     if (nemesisMove) return
     const text =
       over.status === 'will-win'
-        ? composeWillWin()
+        ? composeWillWin(this.mode === 'training')
         : over.status === 'draw'
           ? composeDraw(over.reason as DrawReason)
           : composeCheckmate({
@@ -407,6 +464,8 @@ export class Session {
               san: this.chess.history().at(-1) ?? 'mate',
               nemesisMoveIndex: 0,
             })
-    if (this.speeches.at(-1)?.text !== text) this.speeches.push({ kind: over.status === 'nemesis-win' ? 'move' : 'note', text })
+    if (this.speeches.at(-1)?.text !== text) {
+      this.speeches.push({ kind: over.status === 'nemesis-win' ? 'move' : 'note', text, ply: this.chess.history().length })
+    }
   }
 }

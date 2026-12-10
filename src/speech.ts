@@ -25,6 +25,7 @@ import {
   QUIET,
   RESIGN_LINES,
   SIGNATURES,
+  TRAINING_WINS,
   WILL_CAPTURE,
   WILL_CASTLE,
   WILL_GOOD,
@@ -57,6 +58,7 @@ export type SpeechContext = {
   /** Pawns gained by NEMESIS since the previous search. Positive means Will got worse. */
   evalDrop: number
   recent: Set<string>
+  training: boolean
 }
 
 export type LeadTopic =
@@ -202,7 +204,21 @@ export function composeMoveSpeech(ctx: SpeechContext, rng: () => number = Math.r
     const coda = makeCoda(ctx, topic)
     if (coda && !sentences.includes(coda)) sentences.push(coda)
   }
-  return [header, ...sentences.slice(0, 4)].join('\n')
+  const body = sentences.slice(0, 4)
+  const tip = coachingTip(ctx)
+  if (tip) body.push(tip)
+  return [header, ...body].join('\n')
+}
+
+export function coachingTip(ctx: SpeechContext): string | null {
+  if (!ctx.training || (!ctx.willBlundered && !ctx.hung)) return null
+  if (ctx.hung) {
+    return `Tip: your ${ctx.hung} was loose. See what attacks it before you move something else.`
+  }
+  if (ctx.evalDrop >= 1.5) {
+    return `Tip: that cost about ${ctx.evalDrop.toFixed(1)} pawns. Look for checks, captures, and loose pieces first.`
+  }
+  return 'Tip: that move made the position worse. Recheck the square you left behind.'
 }
 
 export function composeCheckmate(ctx: Pick<SpeechContext, 'fullmove' | 'san' | 'nemesisMoveIndex'>, rng: () => number = Math.random): string {
@@ -239,8 +255,9 @@ export function composeDraw(reason: DrawReason, move?: { fullmove: number; san: 
   return header + lines.join('\n')
 }
 
-export function composeWillWin(): string {
-  return WILL_WINS.slice(0, 3).join('\n')
+export function composeWillWin(training = false): string {
+  const lines = training ? TRAINING_WINS : WILL_WINS
+  return lines.slice(0, 3).join('\n')
 }
 
 export function composeIllegal(attempt: number): string {

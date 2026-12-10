@@ -232,6 +232,13 @@ export const DRAW_OTHER = [
   'You escape with a draw. Do not mistake survival for skill.',
 ]
 
+export const TRAINING_WINS = [
+  'You won. At this rating. Do not let it swell that toad brain, Will.',
+  'A training victory. I am furious, and the next rating will not be so generous.',
+  'Mark the point. I have already started the game where I take it back.',
+  'You beat a restrained NEMESIS. The full one is still waiting, and it is not proud of you.',
+]
+
 export const WILL_WINS = [
   'This is an error in the stars, Will, and I will not applaud it.',
   'You won. Say it once, quietly, and then never describe how, because we both know it was unnatural.',

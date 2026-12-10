@@ -1,5 +1,8 @@
 import { SETTINGS_KEY, STORAGE_KEY } from './config'
+import { defaultProgress, normalizeProgress, type Progress } from './record'
 import { Session } from './session'
+
+export type Settings = Progress & { muted: boolean }
 
 export function loadSession(): Session | null {
   try {
@@ -20,21 +23,30 @@ export function saveSession(session: Session | null): void {
   }
 }
 
-export function loadMuted(): boolean {
+export function loadSettings(): Settings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY)
-    if (!raw) return false
-    const data = JSON.parse(raw) as { muted?: boolean }
-    return Boolean(data.muted)
+    const data = raw ? (JSON.parse(raw) as Partial<Settings>) : {}
+    return { ...normalizeProgress(data), muted: Boolean(data.muted) }
   } catch {
-    return false
+    return { ...defaultProgress(), muted: false }
   }
 }
 
-export function saveMuted(muted: boolean): void {
+export function saveSettings(settings: Settings): void {
   try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ muted }))
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
   } catch {
     /* ignore */
   }
+}
+
+export function loadMuted(): boolean {
+  return loadSettings().muted
+}
+
+export function saveMuted(muted: boolean): void {
+  const settings = loadSettings()
+  settings.muted = muted
+  saveSettings(settings)
 }

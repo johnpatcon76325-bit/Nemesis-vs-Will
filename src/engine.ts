@@ -1,4 +1,5 @@
 import { asset, ENGINE, skillCommand } from './config'
+import { strengthCommands, type StrengthProfile } from './strength'
 import type { EvalInfo } from './types'
 
 export class SearchCancelled extends Error {
@@ -50,8 +51,18 @@ export class Engine {
     return this.ready
   }
 
-  go(fen: string, moveTimeMs = ENGINE.moveTimeMs): Promise<EvalInfo & { bestmove: string }> {
+  go(fen: string, moveTimeMs: number = ENGINE.moveTimeMs): Promise<EvalInfo & { bestmove: string }> {
     return this.enqueue(() => this.search(fen, moveTimeMs))
+  }
+
+  /** Apply Training Elo or full strength. Safe to call between searches. */
+  configure(profile: Pick<StrengthProfile, 'mode' | 'elo'>): Promise<void> {
+    return this.enqueue(async () => {
+      await this.drain()
+      if (this.failed) throw this.failed
+      for (const command of strengthCommands(profile)) this.send(command)
+      await this.waitFor((line) => line === 'readyok', 15000, () => this.send('isready'))
+    })
   }
 
   newGame(): Promise<void> {

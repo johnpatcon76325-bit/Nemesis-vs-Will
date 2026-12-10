@@ -1,6 +1,9 @@
 import { type Color, type PieceSymbol, type Square } from 'chess.js'
-import { asset, ENGINE } from './config'
+import { asset } from './config'
+import type { Scoreline } from './record'
 import { capturedBy, fullmoveOfLast, materialCounts, type Session } from './session'
+import type { Mistake } from './review'
+import { ELO_MAX, ELO_MIN, type PlayMode } from './strength'
 import type { DrawReason, EvalInfo } from './types'
 
 export type UiState = {
@@ -15,6 +18,12 @@ export type UiState = {
   promoColor: Color
   muted: boolean
   newColor: Color
+  mode: PlayMode
+  elo: number
+  adaptive: boolean
+  record: { training: Scoreline; full: Scoreline }
+  reviewing: boolean
+  mistakes: Mistake[] | null
 }
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const
@@ -226,14 +235,56 @@ function materialLine(session: Session): string {
   return `<p class="material" id="material">${esc(text)}</p>`
 }
 
+function recordText(ui: UiState, mode: PlayMode): string {
+  const line = ui.record[mode]
+  const name = mode === 'training' ? `Training ${ui.elo}` : 'Full Nemesis'
+  return `${name} · ${line.w}W ${line.l}L ${line.d}D`
+}
+
+function setupControls(ui: UiState): string {
+  const training = ui.mode === 'training'
+  return `<div class="setup">
+    <div class="colors" role="group" aria-label="Strength">
+      <button type="button" class="choice ${training ? 'selected' : ''}" data-action="mode" data-mode="training" id="mode-training" aria-pressed="${training}">Training</button>
+      <button type="button" class="choice ${training ? '' : 'selected'}" data-action="mode" data-mode="full" id="mode-full" aria-pressed="${!training}">Full Nemesis</button>
+    </div>
+    <div class="elo-box ${training ? '' : 'is-hidden'}" id="elo-panel">
+      <label class="elo-label" for="elo-slider">NEMESIS Elo <output id="elo-readout">${ui.elo}</output></label>
+      <input id="elo-slider" type="range" min="${ELO_MIN}" max="${ELO_MAX}" step="50" value="${ui.elo}" />
+      <label class="check"><input id="adaptive" type="checkbox" ${ui.adaptive ? 'checked' : ''} /> Adaptive · win +50, loss −50</label>
+    </div>
+    <p class="record" id="record">${esc(recordText(ui, ui.mode))}</p>
+  </div>`
+}
+
 function actions(session: Session, ui: UiState): string {
   const resignDisabled = session.status !== 'playing' ? 'disabled' : ''
+  const training = session.mode === 'training'
+  const undo = training ? '<button type="button" class="btn" data-action="undo" id="undo">Undo</button>' : ''
+  const hint = training && session.status === 'playing' ? '<button type="button" class="btn" data-action="hint" id="hint">Hint</button>' : ''
+  const review =
+    session.status !== 'playing'
+      ? `<button type="button" class="btn" data-action="review" id="review" ${ui.reviewing ? 'disabled' : ''}>${ui.reviewing ? 'Reviewing…' : 'Review mistakes'}</button>`
+      : ''
   return `<div class="actions">
     <button type="button" class="btn" data-action="new" id="new-game">New game</button>
     <button type="button" class="btn" data-action="resign" id="resign" ${resignDisabled}>Resign</button>
     <button type="button" class="btn" data-action="flip" id="flip">Flip board</button>
     <button type="button" class="btn" data-action="mute" id="mute" aria-pressed="${ui.muted ? 'true' : 'false'}">${ui.muted ? 'Sound off' : 'Sound on'}</button>
+    ${undo}${hint}${review}
   </div>`
+}
+
+function reviewList(ui: UiState): string {
+  if (!ui.mistakes) return ''
+  if (ui.mistakes.length === 0) return '<p class="review" id="mistakes">No clear mistakes. Annoyingly tidy, Will.</p>'
+  const items = ui.mistakes
+    .map(
+      (mistake) =>
+        `<li><span class="mn">${mistake.fullmove}.</span> ${esc(mistake.san)} dropped ${mistake.dropPawns.toFixed(1)}. Better: <strong>${esc(mistake.better)}</strong></li>`,
+    )
+    .join('')
+  return `<div class="review" id="mistakes"><h2 class="panel-title">Biggest mistakes</h2><ol>${items}</ol></div>`
 }
 
 function modal(ui: UiState): string {
@@ -256,6 +307,7 @@ function modal(ui: UiState): string {
         <button type="button" class="choice ${ui.newColor === 'w' ? 'selected' : ''}" data-action="new-color" data-color="w" id="new-white">White</button>
         <button type="button" class="choice ${ui.newColor === 'b' ? 'selected' : ''}" data-action="new-color" data-color="b" id="new-black">Black</button>
       </div>
+      ${setupControls(ui)}
       <div class="modal-actions">
         <button type="button" class="btn primary" data-action="confirm-new" id="confirm-new">Begin</button>
         <button type="button" class="btn" data-action="cancel" id="cancel-modal">Cancel</button>
@@ -285,18 +337,19 @@ function gate(ui: UiState): string {
     <p class="kicker">The Black Court</p>
     <h2 class="gate-title">NEMESIS</h2>
     <p class="lede">has been waiting for you, Will.</p>
-    <p class="lore">Sixty-four squares. No takebacks. Stockfish plays at skill ${ENGINE.skill}, thinks for ${(ENGINE.moveTimeMs / 1000).toFixed(1)} seconds a move, and intends to narrate the damage.</p>
+    <p class="lore">Training is the default, near your strength, with takebacks. Full Nemesis is skill 20 and does not give the move back.</p>
     <div class="colors" role="group" aria-label="Choose a color">
       <button type="button" class="choice ${ui.gateColor === 'w' ? 'selected' : ''}" data-action="gate-color" data-color="w" id="choose-white" aria-pressed="${ui.gateColor === 'w'}">Play White</button>
       <button type="button" class="choice ${ui.gateColor === 'b' ? 'selected' : ''}" data-action="gate-color" data-color="b" id="choose-black" aria-pressed="${ui.gateColor === 'b'}">Play Black</button>
     </div>
+    ${setupControls(ui)}
     <button type="button" class="btn primary gate-start" data-action="start" id="start-game">Sit down</button>
-    <p class="engine-note">${esc(engine)} · skill ${ENGINE.skill}</p>
+    <p class="engine-note">${esc(engine)}</p>
   </section>`
 }
 
 function header(ui: UiState): string {
-  const chip = ui.engineError ? 'Engine error' : ui.engineReady ? `Skill ${ENGINE.skill} · ready` : `Skill ${ENGINE.skill} · waking`
+  const chip = ui.engineError ? 'Engine error' : ui.engineReady ? recordText(ui, ui.mode) : 'Engine waking'
   return `<header class="top">
     <div>
       <p class="kicker">Will versus</p>
@@ -322,9 +375,11 @@ export function render(root: HTMLElement, session: Session | null, ui: UiState):
               <p class="status" id="status">${esc(statusText(session, ui))}</p>
               ${speechLog(session)}
               <p class="eval-label" id="eval-label">${esc(evalLabel(session.lastEval))}</p>
+              <p class="record" id="live-record">${esc(recordText(ui, session.mode))}</p>
               ${materialLine(session)}
             </div>
             <div class="side-bottom">
+              ${reviewList(ui)}
               <h2 class="panel-title">Moves</h2>
               ${moveRows(session)}
             </div>
