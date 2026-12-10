@@ -1,0 +1,28 @@
+{
+  "name": "will-vs-nemesis",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Will plays chess against NEMESIS, a theatrical Stockfish opponent that runs entirely in the browser.",
+  "type": "module",
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:game": "node scripts/fullgame.mjs"
+  },
+  "dependencies": {
+    "@fontsource/cinzel": "^5.3.1",
+    "@fontsource/source-serif-4": "^5.3.2",
+    "chess.js": "^1.4.0",
+    "stockfish": "19.0.1"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.2",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.7",
+    "vitest": "^3.2.4"
+  }
+}

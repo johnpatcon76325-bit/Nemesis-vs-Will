@@ -1,0 +1,12 @@
+Vendored from the npm package stockfish@19.0.1
+(Stockfish.js, a WebAssembly build of Stockfish 19 by Nathan Rugg and Chess.com).
+
+Files:
+  stockfish-19-lite-single.js
+  stockfish-19-lite-single.wasm
+
+License: GPL-3.0-or-later. See COPYING.txt in this folder and LICENSE at the repository root.
+
+This is the single-threaded lite network. It needs no cross-origin isolation, so the
+site can be deployed as plain static files. The app sets UCI Skill Level to 20
+(the maximum) and asks for about 1.4 seconds per move.
